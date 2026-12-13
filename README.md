@@ -21,10 +21,16 @@ There is no root `package.json`. Always set the host's **Root Directory** to the
 | `NODE_ENV`      | `production`                                                          |
 | `MONGO_URL`     | MongoDB Atlas connection string (allow the host's IPs in Atlas)       |
 | `TOKEN_KEY`     | Long random secret for login tokens                                   |
-| `EMAIL_USER`    | Gmail address that sends the signup OTP                               |
-| `EMAIL_PASS`    | Gmail **App Password** (needs 2-step verification)                    |
+| `EMAIL_USER`    | SMTP username / sender address                                        |
+| `EMAIL_PASS`    | SMTP password (for Gmail, use an **App Password**)                   |
+| `SMTP_HOST`     | SMTP server hostname (Gmail: `smtp.gmail.com`)                        |
+| `SMTP_PORT`     | SMTP port from your provider (commonly `465` or `587`)                |
+| `SMTP_SECURE`   | `true` for implicit TLS (usually port `465`); otherwise `false`       |
 | `FRONTEND_URLS` | Deployed frontend + dashboard URLs, comma-separated, no trailing `/`  |
 
+- If SMTP times out on your hosting provider, use an email provider and SMTP
+  endpoint/port permitted by that host. A timeout is a network connection
+  failure; changing the SMTP password alone will not resolve it.
 - Health check path: `/health`
 - Optional sample data for the Holdings / Positions pages: `npm run seed`
 

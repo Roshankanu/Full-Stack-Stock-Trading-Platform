@@ -1,9 +1,16 @@
 const nodemailer = require("nodemailer");
 
-// Gmail SMTP transporter (EMAIL_USER + EMAIL_PASS = Gmail App Password).
+const smtpHost = process.env.SMTP_HOST || "smtp.gmail.com";
+const smtpPort = Number(process.env.SMTP_PORT || (smtpHost === "smtp.gmail.com" ? 465 : 587));
+const smtpSecure = process.env.SMTP_SECURE
+  ? process.env.SMTP_SECURE.toLowerCase() === "true"
+  : smtpPort === 465;
+
 // Timeouts make a blocked SMTP port fail fast instead of hanging the request.
 const transporter = nodemailer.createTransport({
-  service: "gmail",
+  host: smtpHost,
+  port: smtpPort,
+  secure: smtpSecure,
   auth: {
     user: process.env.EMAIL_USER,
     pass: process.env.EMAIL_PASS,
@@ -15,9 +22,12 @@ const transporter = nodemailer.createTransport({
 
 transporter.verify((error) => {
   if (error) {
-    console.error("Email service connection failed:", error.message);
+    console.warn(
+      "Email service connection failed; OTP delivery may be unavailable:",
+      error.message
+    );
   } else {
-    console.log("Gmail configured successfully and ready to send OTP");
+    console.log("Email service configured successfully and ready to send OTP");
   }
 });
 
