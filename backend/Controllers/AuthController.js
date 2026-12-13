@@ -98,11 +98,14 @@ const sendSignupOtp = async (req, res) => {
     return response(res, 200, "Otp sent to your email Successfully", {
       email: normalizedEmail,
     });
-  } catch (error) {
-    console.error(error);
-    return response(res, 500, "Internal Server Error");
-  }
-};
+  }catch (error) {
+    console.error("send-otp failed:", error.code, error.message);
+    return response(
+      res,
+      502,
+      "We couldn't send the verification email right now. Please try again later."
+    );
+  }}
 
 // VERIFY OTP
 const verifySignupOtp = (req, res) => {

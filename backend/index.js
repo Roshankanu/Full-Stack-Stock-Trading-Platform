@@ -1,5 +1,7 @@
 const path = require("path");
 require("dotenv").config({ path: path.resolve(__dirname, ".env"), quiet: true });
+require("dns").setDefaultResultOrder("ipv4first");
+const { verifyEmailTransport } = require("./Services/EmailService");
 
 const express = require("express");
 const cors = require("cors");
@@ -82,6 +84,7 @@ const startServer = async () => {
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`App started on port ${PORT}`);
+      verifyEmailTransport(); // logs "SMTP ready" or the exact reason it isn't
   });
 };
 
