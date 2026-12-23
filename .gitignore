@@ -1,6 +1,5 @@
 node_modules
 .env
+dashboard/public/env.js
+frontend/public/env.js
 build
-public/env.js
-.DS_Store
-*.log

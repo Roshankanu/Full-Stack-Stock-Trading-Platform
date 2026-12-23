@@ -10,6 +10,8 @@ const Login = () => {
     email: "",
     password: "",
   });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleOnChange = (e) => {
     const { name, value } = e.target;
@@ -24,29 +26,34 @@ const Login = () => {
     toast.error(msg, { position: "bottom-left" });
 
   const handleSuccess = (msg) =>
-    toast.success(msg, { position: "bottom-left" });
+    toast.success(msg, { position: "bottom-right" });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    const { email, password } = inputValue;
+    const email = inputValue.email.trim();
+    const password = inputValue.password;
 
     if (!email || !password) {
       return handleError("All fields are required");
     }
 
+    setIsSubmitting(true);
     try {
-      const { data } = await loginUser(inputValue);
-
-      const { success, message } = data;
+      const { data } = await loginUser({ email, password });
+      const { success, message, token } = data;
 
       if (success) {
-        handleSuccess(message);
+        handleSuccess(message || "Login successful");
+
+        const redirectUrl = token
+          ? `${DASHBOARD_URL}#token=${encodeURIComponent(token)}`
+          : DASHBOARD_URL;
 
         setInputValue({ email: "", password: "" });
 
         setTimeout(() => {
-          window.location.href = DASHBOARD_URL;
+          window.location.href = redirectUrl;
         }, 1000);
       } else {
         handleError(message || "Login failed");
@@ -55,6 +62,8 @@ const Login = () => {
       handleError(
         error?.response?.data?.message || "Unable to log in right now"
       );
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -65,9 +74,10 @@ const Login = () => {
 
         <form onSubmit={handleSubmit} className="auth-form">
           <div className="auth-field">
-            <label>Email</label>
+            <label htmlFor="email">Email</label>
             <input
               type="email"
+              id="email"
               name="email"
               value={inputValue.email}
               placeholder="Enter email"
@@ -77,19 +87,35 @@ const Login = () => {
           </div>
 
           <div className="auth-field">
-            <label>Password</label>
-            <input
-              type="password"
-              name="password"
-              value={inputValue.password}
-              placeholder="Enter password"
-              onChange={handleOnChange}
-              autoComplete="current-password"
-            />
+            <label htmlFor="password">Password</label>
+            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+              <input
+                style={{ flex: 1 }}
+                type={showPassword ? "text" : "password"}
+                id="password"
+                name="password"
+                value={inputValue.password}
+                placeholder="Enter password"
+                onChange={handleOnChange}
+                autoComplete="current-password"
+              />
+              <button
+                type="button"
+                className="auth-button auth-button-secondary"
+                style={{ marginTop: 0, padding: "10px 12px" }}
+                onClick={() => setShowPassword((prev) => !prev)}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
           </div>
 
-          <button type="submit" className="auth-button">
-            Login
+          <button
+            type="submit"
+            className="auth-button"
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? "Logging in..." : "Login"}
           </button>
 
           <span className="auth-switch">

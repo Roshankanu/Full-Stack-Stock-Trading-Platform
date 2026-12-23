@@ -65,6 +65,27 @@ app.post("/newOrder", async (req, res) => {
   res.send("Order saved!");
 });
 
+app.get("/allOrders", async (req, res) => {
+  try {
+    const allOrders = await OrdersModel.find({});
+    res.json(allOrders);
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch orders" });
+  }
+});
+
+app.delete("/orders/:id", async (req, res) => {
+  try {
+    const deletedOrder = await OrdersModel.findByIdAndDelete(req.params.id);
+    if (!deletedOrder) {
+      return res.status(404).json({ error: "Order not found" });
+    }
+    res.json({ message: "Order cancelled", id: req.params.id });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to cancel order" });
+  }
+});
+
 const PORT = process.env.PORT || 3002;
 
 const startServer = async () => {

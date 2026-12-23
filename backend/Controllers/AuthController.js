@@ -1,17 +1,16 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../Models/UsersModel");
+const Otp = require("../Models/OtpModel");
 const { createSecretToken } = require("../Utils/SecretToken");
 const sendOtpToEmail = require("../Services/EmailService");
 const otpGenerator = require("../Utils/OtpGenerator");
 const response = require("../Utils/ResponseHandler");
 
-// ================= CONFIG =================
 const OTP_TTL_MS = 10 * 60 * 1000;
-const otpStore = new Map();
+const RESEND_COOLDOWN_MS = 60 * 1000;
 
-// ================= HELPERS =================
-const normalizeEmail = (email = "") => email.trim().toLowerCase();
+const normalizeEmail = (email = "") => String(email).trim().toLowerCase();
 const normalizeOtp = (otp = "") => String(otp).trim();
 
 const safeUserResponse = (user) => ({
@@ -25,34 +24,18 @@ const safeUserResponse = (user) => ({
   createdAt: user.createdAt,
 });
 
+const getCookieOptions = () => ({
+  httpOnly: true,
+  sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+  secure: process.env.NODE_ENV === "production",
+  maxAge: 3 * 24 * 60 * 60 * 1000,
+});
+
 const setAuthCookie = (res, token) => {
-  res.cookie("token", token, {
-    httpOnly: true,
-    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-    secure: process.env.NODE_ENV === "production",
-    maxAge: 3 * 24 * 60 * 60 * 1000,
-  });
+  res.cookie("token", token, getCookieOptions());
 };
 
-const clearOtpRecord = (email) => {
-  otpStore.delete(normalizeEmail(email));
-};
-
-const getOtpRecord = (email) => {
-  const record = otpStore.get(normalizeEmail(email));
-  if (!record) return null;
-
-  if (record.expiresAt <= Date.now()) {
-    otpStore.delete(normalizeEmail(email));
-    return null;
-  }
-
-  return record;
-};
-
-// ================= CONTROLLERS =================
-
-// SEND OTP
+// SEND / RESEND OTP
 const sendSignupOtp = async (req, res) => {
   try {
     const { firstName, lastName, age, gender, email } = req.body || {};
@@ -64,12 +47,21 @@ const sendSignupOtp = async (req, res) => {
 
     const numericAge = Number(age);
     if (Number.isNaN(numericAge) || numericAge < 13 || numericAge > 120) {
-      return response(res, 400, "Invalid age");
+      return response(res, 400, "Age must be between 13 and 120");
     }
 
     const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
-      return response(res, 409, "User already exists");
+      return response(res, 409, "An account with this email already exists");
+    }
+
+    const existingOtp = await Otp.findOne({ email: normalizedEmail });
+    if (existingOtp) {
+      const elapsed = Date.now() - new Date(existingOtp.lastSentAt).getTime();
+      if (elapsed < RESEND_COOLDOWN_MS) {
+        const waitSec = Math.ceil((RESEND_COOLDOWN_MS - elapsed) / 1000);
+        return response(res, 429, `Please wait ${waitSec}s before requesting a new OTP.`);
+      }
     }
 
     const otp = otpGenerator();
@@ -81,34 +73,43 @@ const sendSignupOtp = async (req, res) => {
       OTP_TTL_MS / 60000
     );
 
-    otpStore.set(normalizedEmail, {
-      profile: {
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        age: numericAge,
-        gender: gender.trim(),
+    await Otp.findOneAndUpdate(
+      { email: normalizedEmail },
+      {
         email: normalizedEmail,
+        profile: {
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          age: numericAge,
+          gender: gender.trim(),
+          email: normalizedEmail,
+        },
+        otp,
+        attempts: 0,
+        verified: false,
+        verifiedAt: null,
+        lastSentAt: new Date(),
+        expiresAt: new Date(Date.now() + OTP_TTL_MS),
       },
-      otp,
-      attempts: 0,
-      verified: false,
-      expiresAt: Date.now() + OTP_TTL_MS,
-    });
+      { upsert: true, new: true }
+    );
 
-    return response(res, 200, "Otp sent to your email Successfully", {
+    return response(res, 200, "OTP sent to your email successfully", {
       email: normalizedEmail,
+      cooldownSeconds: RESEND_COOLDOWN_MS / 1000,
     });
-  }catch (error) {
+  } catch (error) {
     console.error("send-otp failed:", error.code, error.message);
     return response(
       res,
       502,
       "We couldn't send the verification email right now. Please try again later."
     );
-  }}
+  }
+};
 
 // VERIFY OTP
-const verifySignupOtp = (req, res) => {
+const verifySignupOtp = async (req, res) => {
   try {
     const { email, otp } = req.body || {};
     const normalizedEmail = normalizeEmail(email);
@@ -118,29 +119,31 @@ const verifySignupOtp = (req, res) => {
       return response(res, 400, "Email and OTP required");
     }
 
-    const record = getOtpRecord(normalizedEmail);
-
-    if (!record) {
-      return response(res, 404, "Otp expired or not found");
+    const record = await Otp.findOne({ email: normalizedEmail });
+    if (!record || record.expiresAt <= new Date()) {
+      await Otp.deleteOne({ email: normalizedEmail });
+      return response(res, 404, "OTP expired or not found");
     }
 
     if (record.otp !== normalizedOtp) {
       record.attempts += 1;
-
       if (record.attempts >= 5) {
-        clearOtpRecord(normalizedEmail);
-        return response(res, 429, "Too many attempts. Request new OTP.");
+        await Otp.deleteOne({ email: normalizedEmail });
+        return response(res, 429, "Too many wrong attempts. Request a new OTP.");
       }
-
-      otpStore.set(normalizedEmail, record);
-      return response(res, 400, "Invalid or expired Otp");
+      await record.save();
+      return response(
+        res,
+        400,
+        `Invalid OTP (${5 - record.attempts} attempts remaining)`
+      );
     }
 
     record.verified = true;
-    record.verifiedAt = Date.now();
-    otpStore.set(normalizedEmail, record);
+    record.verifiedAt = new Date();
+    await record.save();
 
-    return response(res, 200, "Otp verified successfully", {
+    return response(res, 200, "OTP verified successfully", {
       email: normalizedEmail,
     });
   } catch (error) {
@@ -152,64 +155,44 @@ const verifySignupOtp = (req, res) => {
 // SIGNUP
 const signup = async (req, res) => {
   try {
-    const { firstName, lastName, age, gender, email, password } =
-      req.body || {};
-
+    const { firstName, lastName, age, gender, email, password } = req.body || {};
     const normalizedEmail = normalizeEmail(email);
 
-    if (
-      !firstName ||
-      !lastName ||
-      !age ||
-      !gender ||
-      !normalizedEmail ||
-      !password
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "All fields required",
-      });
+    if (!firstName || !lastName || !age || !gender || !normalizedEmail || !password) {
+      return res.status(400).json({ success: false, message: "All fields required" });
+    }
+
+    if (String(password).length < 6) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Password must be at least 6 characters" });
     }
 
     const numericAge = Number(age);
     if (Number.isNaN(numericAge) || numericAge < 13 || numericAge > 120) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid age",
-      });
+      return res.status(400).json({ success: false, message: "Age must be between 13 and 120" });
     }
 
-    const record = getOtpRecord(normalizedEmail);
-
-    if (!record || !record.verified) {
-      return res.status(400).json({
-        success: false,
-        message: "Verify OTP first",
-      });
+    const record = await Otp.findOne({ email: normalizedEmail });
+    if (!record || !record.verified || record.expiresAt <= new Date()) {
+      return res.status(400).json({ success: false, message: "Verify OTP first" });
     }
 
-    const profile = record.profile;
-
+    const p = record.profile;
     if (
-      profile.firstName !== firstName.trim() ||
-      profile.lastName !== lastName.trim() ||
-      profile.gender !== gender.trim() ||
-      profile.email !== normalizedEmail ||
-      Number(profile.age) !== numericAge
+      p.firstName !== firstName.trim() ||
+      p.lastName !== lastName.trim() ||
+      p.gender !== gender.trim() ||
+      p.email !== normalizedEmail ||
+      Number(p.age) !== numericAge
     ) {
-      return res.status(400).json({
-        success: false,
-        message: "Signup data mismatch",
-      });
+      return res.status(400).json({ success: false, message: "Signup data mismatch" });
     }
 
     const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
-      clearOtpRecord(normalizedEmail);
-      return res.status(409).json({
-        success: false,
-        message: "User already exists",
-      });
+      await Otp.deleteOne({ email: normalizedEmail });
+      return res.status(409).json({ success: false, message: "User already exists" });
     }
 
     const user = await User.create({
@@ -219,10 +202,10 @@ const signup = async (req, res) => {
       gender: gender.trim(),
       email: normalizedEmail,
       username: normalizedEmail,
-      password, // hashed by Mongoose pre-save hook
+      password,
     });
 
-    clearOtpRecord(normalizedEmail);
+    await Otp.deleteOne({ email: normalizedEmail });
 
     const token = createSecretToken(user._id);
     setAuthCookie(res, token);
@@ -230,6 +213,7 @@ const signup = async (req, res) => {
     return res.json({
       success: true,
       message: "Signup successful",
+      token,
       user: safeUserResponse(user),
     });
   } catch (error) {
@@ -247,28 +231,17 @@ const login = async (req, res) => {
     const normalizedEmail = normalizeEmail(email);
 
     if (!normalizedEmail || !password) {
-      return res.status(400).json({
-        success: false,
-        message: "Email and password required",
-      });
+      return res.status(400).json({ success: false, message: "Email and password required" });
     }
 
     const user = await User.findOne({ email: normalizedEmail });
-
     if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid credentials",
-      });
+      return res.status(401).json({ success: false, message: "Invalid credentials" });
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
-
     if (!isMatch) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid credentials",
-      });
+      return res.status(401).json({ success: false, message: "Invalid credentials" });
     }
 
     const token = createSecretToken(user._id);
@@ -277,6 +250,7 @@ const login = async (req, res) => {
     return res.json({
       success: true,
       message: "Login successful",
+      token,
       user: safeUserResponse(user),
     });
   } catch (error) {
@@ -287,17 +261,15 @@ const login = async (req, res) => {
   }
 };
 
-// CURRENT USER
+// CURRENT USER (supports cookie OR Authorization Bearer token)
 const currentUser = async (req, res) => {
   try {
-    const token = req.cookies?.token;
+    const authHeader = req.headers.authorization || "";
+    const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
+    const token = req.cookies?.token || bearerToken;
 
     if (!token) {
       return res.json({ status: false, user: null });
-    }
-
-    if (!process.env.TOKEN_KEY) {
-      throw new Error("TOKEN_KEY missing");
     }
 
     const decoded = jwt.verify(token, process.env.TOKEN_KEY);
@@ -324,10 +296,7 @@ const logout = (req, res) => {
     secure: process.env.NODE_ENV === "production",
   });
 
-  return res.json({
-    success: true,
-    message: "Logged out successfully",
-  });
+  return res.json({ success: true, message: "Logged out successfully" });
 };
 
 module.exports = {

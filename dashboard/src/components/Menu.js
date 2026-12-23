@@ -1,149 +1,154 @@
-import React, { useContext, useState, useEffect } from "react";
-import { Link } from "react-router-dom"
-import axios from "axios";
+import React, { useContext, useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import UserContext from "./UserContext";
-import API_BASE_URL, { LOGIN_URL } from "../config";
+import { useTheme } from "./ThemeContext";
+import { LOGIN_URL } from "../config";
+
+const NAV_ITEMS = [
+  { label: "Dashboard", path: "/" },
+  { label: "Orders", path: "/orders" },
+  { label: "Holdings", path: "/holdings" },
+  { label: "Positions", path: "/positions" },
+  { label: "Funds", path: "/funds" },
+  { label: "Apps", path: "/apps" },
+];
+
+const getInitials = (user) => {
+  if (!user) return "GU";
+  const first = user.firstName || user.username || "";
+  const last = user.lastName || "";
+  const initials = `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+  return initials || first.slice(0, 2).toUpperCase() || "US";
+};
 
 const Menu = () => {
-  const { user: profile } = useContext(UserContext);
+  const location = useLocation();
+  const { user } = useContext(UserContext) || {};
+  const { theme, toggleTheme } = useTheme();
 
-  const [selectMenu,SetselectMenu]=useState(0);
-  const [isProfiledropdown,SetisProfiledropdown]=useState(false);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const dropdownRef = useRef(null);
 
-  const handleMenu =(index)=>{
-      SetselectMenu(index);
-  }
-
-  const handleMenuAndClose = (index) => {
-    handleMenu(index);
-    setIsMobileMenuOpen(false);
-  }
-
-  const handleProfile=()=>{
-      SetisProfiledropdown(!isProfiledropdown);
-  }
-
-  const handleLogout = async () => {
-    try {
-      await axios.post(`${API_BASE_URL}/logout`, {}, { withCredentials: true });
-    } catch (error) {
-      // Continue with client-side cleanup even if the request fails.
-    } finally {
-      window.location.assign(LOGIN_URL);
-    }
-  };
-
-  const menuClass="menu";
-  const selectMenuClass="menu selected"
-  const initials = profile
-    ? `${profile.firstName?.[0] || ""}${profile.lastName?.[0] || ""}`.trim().toUpperCase() || "U"
-    : "U";
-  const displayName = profile ? `${profile.firstName || ""} ${profile.lastName || ""}`.trim() : "Guest";
-  const profileDetails = [
-    { label: "Full Name", value: displayName || "Guest" },
-    { label: "Age", value: profile?.age ?? "N/A" },
-    { label: "Gender", value: profile?.gender || "N/A" },
-    { label: "Email", value: profile?.email || "No email available" },
-  ];
+  const displayName = user
+    ? `${user.firstName || user.username || "User"} ${user.lastName || ""}`.trim()
+    : "Guest";
 
   useEffect(() => {
-    const onResize = () => {
-      if (window.innerWidth > 1024 && isMobileMenuOpen) {
-        setIsMobileMenuOpen(false);
+    const handleClickOutside = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setIsProfileOpen(false);
       }
     };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [isMobileMenuOpen]);
+  useEffect(() => {
+    setIsMobileOpen(false);
+    setIsProfileOpen(false);
+  }, [location.pathname]);
+
+  const handleLogout = () => {
+    localStorage.removeItem("token");
+    window.location.href = LOGIN_URL || "/";
+  };
+
   return (
     <div className="menu-container">
-      <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
-        <img src="logo.png" style={{ width: "50px" }} alt="img" />
-        <button
-          className="mobile-menu-toggle"
-          aria-label="Toggle menu"
-          aria-expanded={isMobileMenuOpen}
-          onClick={() => setIsMobileMenuOpen((s) => !s)}
-        >
-          ☰
-        </button>
+      <div className="menu-left">
+        <Link to="/" aria-label="Dashboard home">
+          <img src="/logo.png" alt="Logo" className="menu-logo" />
+        </Link>
       </div>
-      <div className={`menus ${isMobileMenuOpen ? 'open' : ''}`}>
-        <div className="mobile-profile-card">
-          <div className="mobile-profile-badge">Signed in</div>
-          <div className="mobile-profile-row">
-            <div className="mobile-profile-avatar">{initials}</div>
-            <div className="mobile-profile-meta">
-              <div className="mobile-profile-name">{displayName}</div>
-            </div>
-          </div>
-          <div className="mobile-profile-details">
-            {profileDetails.map((detail) => (
-              <div className="profile-detail" key={detail.label}>
-                <span className="profile-detail-label">{detail.label}</span>
-                <span className="profile-detail-value">{detail.value}</span>
-              </div>
-            ))}
-          </div>
-          <button type="button" className="mobile-profile-logout" onClick={handleLogout}>
-            Logout
+
+      <div className="menus">
+        <nav className={`menu-links ${isMobileOpen ? "open" : ""}`}>
+          {NAV_ITEMS.map((item) => {
+            const isActive = location.pathname === item.path;
+            return (
+              <Link
+                key={item.path}
+                to={item.path}
+                className={`menu-link ${isActive ? "active" : ""}`}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="menu-divider" />
+
+        <button
+          type="button"
+          className="theme-toggle-btn"
+          onClick={toggleTheme}
+          title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+          aria-label="Toggle color theme"
+        >
+          {theme === "dark" ? "☀️" : "🌙"}
+        </button>
+
+        <div className="profile-wrapper" ref={dropdownRef}>
+          <button
+            type="button"
+            className="profile-btn"
+            onClick={() => setIsProfileOpen((prev) => !prev)}
+            aria-expanded={isProfileOpen}
+          >
+            <span className="profile-avatar">{getInitials(user)}</span>
+            <span className="profile-name">{displayName}</span>
           </button>
-        </div>
-        <ul>
-          <li>
-            <Link style={{textDecoration:"none"}} to="/">
-              <p onClick={()=>handleMenuAndClose(0)} className={selectMenu===0?selectMenuClass:menuClass}>Dashboard</p>
-            </Link>
-          </li>
-          <li>
-            <Link style={{textDecoration:"none"}} to='/orders'>
-              <p onClick={()=>{handleMenuAndClose(1)}} className={selectMenu===1?selectMenuClass:menuClass}>Orders</p>
-            </Link>
-          </li>
-          <li>
-            <Link style={{textDecoration:"none"}} to='/holdings'>
-              <p onClick={()=>{handleMenuAndClose(2)}} className={selectMenu===2?selectMenuClass:menuClass}>Holdings</p>
-            </Link>
-          </li>
-          <li>
-            <Link style={{textDecoration:"none"}} to='/positions'>
-              <p onClick={()=>{handleMenuAndClose(3)}} className={selectMenu===3?selectMenuClass:menuClass}>Positions</p>
-            </Link>
-          </li>
-          <li>            
-            <Link style={{textDecoration:"none"}} to='/funds'>
-              <p onClick={()=>{handleMenuAndClose(4)}} className={selectMenu===4?selectMenuClass:menuClass}>Funds</p>
-            </Link>
-          </li>
-          <li>
-            <Link style={{textDecoration:"none"}} to='/apps'>
-              <p onClick={()=>{handleMenuAndClose(5)}} className={selectMenu===5?selectMenuClass:menuClass}>Apps</p>
-            </Link>
-          </li>
-        </ul>
-        <hr />
-        <div className="profile" onClick={handleProfile} role="button" tabIndex={0}>
-          <div className="avatar">{initials}</div>
-          <p className="username">{displayName}</p>
-          <div className={`profile-dropdown ${isProfiledropdown ? "open" : ""}`}>
-            <div className="profile-dropdown-header">
-              <div className="profile-dropdown-name">{displayName}</div>
+
+          {isProfileOpen && (
+            <div className="profile-dropdown">
+              <div className="dropdown-header">
+                <div className="dropdown-name">{displayName}</div>
+                {user?.email && (
+                  <div className="dropdown-email">{user.email}</div>
+                )}
+              </div>
+
+              <Link
+                to="/profile"
+                className="dropdown-item"
+                style={{ textDecoration: "none" }}
+                onClick={() => setIsProfileOpen(false)}
+              >
+                <span>My Profile</span>
+                <span>→</span>
+              </Link>
+
+              <button
+                type="button"
+                className="dropdown-item"
+                onClick={toggleTheme}
+              >
+                <span>Appearance</span>
+                <span>{theme === "dark" ? "Dark" : "Light"}</span>
+              </button>
+
+              <button
+                type="button"
+                className="dropdown-item danger"
+                onClick={handleLogout}
+              >
+                <span>Logout</span>
+                <span>↪</span>
+              </button>
             </div>
-            <div className="profile-dropdown-details">
-              {profileDetails.map((detail) => (
-                <div className="profile-detail" key={detail.label}>
-                  <span className="profile-detail-label">{detail.label}</span>
-                  <span className="profile-detail-value">{detail.value}</span>
-                </div>
-              ))}
-            </div>
-            <button type="button" className="profile-logout" onClick={handleLogout}>
-              Logout
-            </button>
-          </div>
+          )}
         </div>
+
+        <button
+          type="button"
+          className="mobile-menu-btn"
+          onClick={() => setIsMobileOpen((prev) => !prev)}
+          aria-label="Toggle navigation menu"
+        >
+          {isMobileOpen ? "✕" : "☰"}
+        </button>
       </div>
     </div>
   );

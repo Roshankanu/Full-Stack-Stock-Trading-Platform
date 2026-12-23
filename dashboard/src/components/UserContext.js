@@ -12,15 +12,31 @@ export const UserProvider = ({ children }) => {
   const [isLoadingUser, setIsLoadingUser] = useState(true);
 
   useEffect(() => {
+    const hash = window.location.hash || "";
+    if (hash.startsWith("#token=")) {
+      const tokenFromUrl = decodeURIComponent(hash.replace("#token=", ""));
+      if (tokenFromUrl) {
+        localStorage.setItem("token", tokenFromUrl);
+      }
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+
     const fetchUser = async () => {
       try {
-        const { data } = await axios.post(`${API_BASE_URL}/`, {}, { withCredentials: true });
+        const storedToken = localStorage.getItem("token");
+        const headers = storedToken ? { Authorization: `Bearer ${storedToken}` } : {};
+        const { data } = await axios.post(
+          `${API_BASE_URL}/`,
+          {},
+          { withCredentials: true, headers }
+        );
+
         if (data.status && data.user) {
           setUser(data.user);
         } else {
           setUser(null);
         }
-      } catch (error) {
+      } catch {
         setUser(null);
       } finally {
         setIsLoadingUser(false);
